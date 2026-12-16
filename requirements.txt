@@ -1,0 +1,4 @@
+# Python 3.14. Programas do sistema (apt): freerdp-x11 (xfreerdp3), xvfb (Xvfb) e xdotool.
+defusedxml==0.7.1
+keyring==25.7.0
+pillow==13.0.0

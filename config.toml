@@ -1,0 +1,40 @@
+# Configuração do robô (sem senha: as senhas ficam no cofre do sistema).
+
+[servidor]
+endereco = "192.168.0.251"            # SRV-TS (confirmado pelo TI da MDA em 11/12)
+dominio_ad = "mdafapcontabil.local"
+usuario = "paulo.almeida"
+cofre = "rpa-dominio-mda"
+
+[dominio]
+usuario = "Paulo"
+cofre = "rpa-dominio-app"
+# pasta só do robô no servidor. Sem espaços: ela entra nos comandos do Windows.
+pasta_servidor = 'C:\Users\paulo.almeida\Documents\robo-levdata'
+
+[dados]
+# fora da pasta do código: notas, fotos e logs têm dados do cliente
+pasta = "~/mda-exportacao-teste"
+
+[transferencia]
+# zip: compacta no servidor (tar do Windows) e traz 1 arquivo. arquivos: copia um por um (~1 s cada).
+modo = "zip"
+# arquivo: cada comando vai num .cmd da nossa pasta e no Executar só se digita o caminho (~44 letras).
+# digitar: digita o comando inteiro (~200 letras, ~24 s cada). Modo usado até 15/12.
+comandos = "arquivo"
+
+[api]
+# Entrega no Lev Notas pela API do MakethePrice (só com --enviar). Por enquanto, só DEV.
+# Login: e-mail e senha no cofre (serviço abaixo: "email" -> e-mail; e-mail -> senha).
+ambiente = "dev"
+base_url = "https://tqbtej6d7l.execute-api.us-east-1.amazonaws.com"   # .env.dev do portal
+regiao = "us-east-1"
+pool_id = "us-east-1_JRwQ9y4Jg"                # Cognito de DEV (aws-exports.js do portal)
+cliente_id = "5vlilotkr9mtdpvb47fjv9fd73"
+cofre = "rpa-dominio-api-dev"
+
+[tempos]
+login_s = 180
+exportacao_s = 1800
+tela_parada_s = 120                   # exportando sem nenhuma mudança na tela: para
+transferencia_s = 5400                 # ~1 s por arquivo pela área de trabalho remota (medido em 11/12)

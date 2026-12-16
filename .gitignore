@@ -1,0 +1,5 @@
+.venv/
+logs/
+fotos/
+__pycache__/
+.sessao.json
