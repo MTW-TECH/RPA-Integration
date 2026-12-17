@@ -9,7 +9,7 @@ Todos os comandos abaixo rodam dentro desta pasta (`cd dominio`).
 
 ## Instalar
 
-    sudo apt install freerdp-x11 xvfb xdotool
+    sudo apt install freerdp3-x11 xvfb xdotool   # Ubuntu 26.04 (Python 3.14), onde o robô foi testado
     python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 As senhas ficam no cofre do sistema (keyring), nos nomes de `cofre` do `config.toml`.
