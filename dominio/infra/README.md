@@ -16,8 +16,9 @@ exceto as senhas.
 
 Na 1ª partida a EC2 instala `freerdp3-x11 xvfb xdotool openvpn python3-venv`, cria o usuário `rpa`
 e liga o serviço `openvpn-client@mda`. A configuração da VPN é montada a cada partida a partir do
-Secrets Manager e fica só na memória (`/run/rpa-vpn`); só o servidor da MDA (192.168.0.251) passa
-pela VPN.
+Secrets Manager (serviço `rpa-vpn-config`, antes da VPN) e fica só na memória (`/run/rpa-vpn`). Só o
+servidor da MDA (192.168.0.251) passa pela VPN; a rota padrão e o DNS que a MDA empurra são ignorados
+(os nomes seguem pelo DNS da AWS).
 
 O S3 sai pelo NAT (volume pequeno). O endpoint de S3 que já existe não é usado, porque ligar a ele
 mexeria num recurso compartilhado da VPC.

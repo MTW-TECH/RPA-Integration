@@ -252,18 +252,33 @@ Resources:
           # só o servidor da MDA passa pela VPN; o resto (AWS, API) sai direto
           pull-filter ignore "redirect-gateway"
           route 192.168.0.251 255.255.255.255
+          # o DNS da MDA também não: os nomes seguem pelo DNS da AWS (o robô usa o IP do servidor)
+          pull-filter ignore "dhcp-option"
+          pull-filter ignore "dns"
           EXTRA
           SCRIPT
           chmod 700 /usr/local/sbin/rpa-vpn-config
           ln -sf /run/rpa-vpn/mda.conf /etc/openvpn/client/mda.conf
 
+          # O openvpn-client@ do Ubuntu roda com travas (ProtectSystem, capacidades) em que o
+          # aws (snap) não roda: a configuração é montada num serviço separado, antes da VPN.
+          cat > /etc/systemd/system/rpa-vpn-config.service <<'UNIT'
+          [Unit]
+          Description=RPA: monta a configuracao da VPN da MDA (Secrets Manager -> /run/rpa-vpn)
+          Wants=network-online.target
+          After=network-online.target snapd.seeded.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/rpa-vpn-config
+          Restart=on-failure
+          RestartSec=60
+          UNIT
           mkdir -p /etc/systemd/system/openvpn-client@mda.service.d
           cat > /etc/systemd/system/openvpn-client@mda.service.d/rpa.conf <<'UNIT'
           [Unit]
-          Wants=network-online.target
-          After=network-online.target
+          Wants=rpa-vpn-config.service
+          After=rpa-vpn-config.service network-online.target
           [Service]
-          ExecStartPre=/usr/local/sbin/rpa-vpn-config
           Restart=on-failure
           RestartSec=120
           UNIT
