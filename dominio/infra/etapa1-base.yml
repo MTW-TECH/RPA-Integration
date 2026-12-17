@@ -1,0 +1,288 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  RPA-LevData / robô do Domínio (MDA -> Lev Notas), etapa 1: rede só do robô, bucket,
+  permissões e a EC2 (Ubuntu 26.04) com OpenVPN. Senhas ficam no Secrets Manager (criadas à mão,
+  fora deste modelo). Plano: Plano-RPA-Dominio-AWS (Zaidon, 17/12/2026).
+
+Parameters:
+  Ambiente:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-03dac6c8184066691          # Quick-Start-VPC 10.0.0.0/16 (DEV)
+  NatGatewayId:
+    Type: String
+    Default: nat-0f2c4419e70f090b5          # NAT que já existe (us-east-1a, IP de saída 34.196.35.2)
+  ZonaDisponibilidade:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a                     # mesma zona do NAT (evita tráfego entre zonas)
+  CidrSubnet:
+    Type: String
+    Default: 10.0.101.0/28                  # livre na VPC (conferido em 17/12)
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Default: ami-0bea84de378110048          # Ubuntu 26.04 amd64 (fixa: trocar a AMI recria a EC2)
+  TipoInstancia:
+    Type: String
+    Default: t3.medium
+  NomeBucket:
+    Type: String
+    Default: rpa-levdata-dev
+  PastaRobo:
+    Type: String
+    Default: rpa-dominio                    # cada robô tem a sua pasta no bucket
+
+Resources:
+  # ---------- Rede: subnet privada só do robô, saída pelo NAT ----------
+  SubnetRobo:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: !Ref CidrSubnet
+      AvailabilityZone: !Ref ZonaDisponibilidade
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: !Sub "${PastaRobo}-${Ambiente}" }
+        - { Key: Projeto, Value: RPA-LevData }
+
+  TabelaRotasRobo:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VpcId
+      Tags:
+        - { Key: Name, Value: !Sub "${PastaRobo}-${Ambiente}" }
+        - { Key: Projeto, Value: RPA-LevData }
+
+  RotaInternetPeloNat:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref TabelaRotasRobo
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayId
+
+  AssociacaoSubnetRotas:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetRobo
+      RouteTableId: !Ref TabelaRotasRobo
+
+  # Nenhuma entrada (acesso só pelo SSM). Saída: HTTPS (AWS e API do Lev Notas),
+  # HTTP (pacotes do Ubuntu) e TCP 1199 (servidor de VPN da MDA). O RDP até o servidor
+  # da MDA passa dentro do túnel da VPN.
+  GrupoSegurancaRobo:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Robo do Dominio - sem entrada; saida HTTPS, HTTP e VPN da MDA
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: AWS e API do Lev Notas }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: pacotes do Ubuntu }
+        - { IpProtocol: tcp, FromPort: 1199, ToPort: 1199, CidrIp: 0.0.0.0/0, Description: OpenVPN da MDA }
+      Tags:
+        - { Key: Name, Value: !Sub "${PastaRobo}-${Ambiente}" }
+        - { Key: Projeto, Value: RPA-LevData }
+
+  # ---------- Bucket: rpa-levdata-<ambiente>/<pasta do robô>/ ----------
+  BucketRpa:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref NomeBucket
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: versoes-antigas-90-dias
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 90 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+      Tags:
+        - { Key: Projeto, Value: RPA-LevData }
+
+  PoliticaBucketSoHttps:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BucketRpa
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: SoHttps
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt BucketRpa.Arn
+              - !Sub "${BucketRpa.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  LogsRobo:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/rpa/${PastaRobo}/${Ambiente}"
+      RetentionInDays: 30
+
+  # ---------- Permissões da EC2: role nova, só com o necessário ----------
+  RoleEc2Robo:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${PastaRobo}-${Ambiente}-ec2"
+      Description: EC2 do robo do Dominio - SSM, segredos do robo, pasta do robo no bucket e logs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: robo-dominio
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: LerSegredosDoRobo
+                Effect: Allow
+                Action: [secretsmanager:GetSecretValue, secretsmanager:DescribeSecret]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rpa/rpa-dominio-*"
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rpa/vpn-mda*"
+              - Sid: ListarSoAPastaDoRobo
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt BucketRpa.Arn
+                Condition:
+                  StringLike: { "s3:prefix": [!Sub "${PastaRobo}/*", !Sub "${PastaRobo}/"] }
+              - Sid: LerEGravarNaPastaDoRobo
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "${BucketRpa.Arn}/${PastaRobo}/*"
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !Sub "${LogsRobo.Arn}*"
+      Tags:
+        - { Key: Projeto, Value: RPA-LevData }
+
+  PerfilInstanciaRobo:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub "${PastaRobo}-${Ambiente}-ec2"
+      Roles: [!Ref RoleEc2Robo]
+
+  # IMDSv2 obrigatório (só dá para ligar pelo launch template)
+  ModeloEc2Robo:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+
+  # ---------- A EC2 do robô ----------
+  Ec2Robo:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref TipoInstancia
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ModeloEc2Robo
+        Version: !GetAtt ModeloEc2Robo.LatestVersionNumber
+      SubnetId: !Ref SubnetRobo
+      SecurityGroupIds: [!Ref GrupoSegurancaRobo]
+      IamInstanceProfile: !Ref PerfilInstanciaRobo
+      InstanceInitiatedShutdownBehavior: stop      # "desligar" pela própria máquina = parar, nunca apagar
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+            Encrypted: true                         # a conta DEV não criptografa EBS por padrão
+            DeleteOnTermination: true
+      Tags:
+        - { Key: Name, Value: !Sub "${PastaRobo}-${Ambiente}" }
+        - { Key: Projeto, Value: RPA-LevData }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Primeira partida: pacotes do robô, usuário "rpa" e o serviço da VPN da MDA.
+          # Log: /var/log/cloud-init-output.log
+          set -euxo pipefail
+          timedatectl set-timezone America/Sao_Paulo
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y freerdp3-x11 xvfb xdotool openvpn python3-venv python3-pip git unzip
+          snap wait system seed.loaded
+          snap list amazon-ssm-agent || snap install amazon-ssm-agent --classic
+          snap list aws-cli || snap install aws-cli --classic
+          id rpa || useradd -m -s /bin/bash rpa
+
+          # A configuração da VPN é montada a cada partida a partir do Secrets Manager e fica
+          # só na memória (/run): o perfil (com a chave) e a senha nunca vão para o disco.
+          cat > /usr/local/sbin/rpa-vpn-config <<'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          export AWS_DEFAULT_REGION=${AWS::Region}
+          D=/run/rpa-vpn
+          install -d -m 700 "$D"
+          /snap/bin/aws secretsmanager get-secret-value --secret-id rpa/vpn-mda-perfil \
+            --query SecretString --output text > "$D/mda.conf"
+          /snap/bin/aws secretsmanager get-secret-value --secret-id rpa/vpn-mda \
+            --query SecretString --output text \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["usuario"]); print(d["senha"])' > "$D/mda.auth"
+          sed -i '/^auth-user-pass\s*$/d' "$D/mda.conf"
+          cat >> "$D/mda.conf" <<'EXTRA'
+          # --- acrescentado pela EC2 do robô ---
+          auth-user-pass /run/rpa-vpn/mda.auth
+          auth-nocache
+          # só o servidor da MDA passa pela VPN; o resto (AWS, API) sai direto
+          pull-filter ignore "redirect-gateway"
+          route 192.168.0.251 255.255.255.255
+          EXTRA
+          SCRIPT
+          chmod 700 /usr/local/sbin/rpa-vpn-config
+          ln -sf /run/rpa-vpn/mda.conf /etc/openvpn/client/mda.conf
+
+          mkdir -p /etc/systemd/system/openvpn-client@mda.service.d
+          cat > /etc/systemd/system/openvpn-client@mda.service.d/rpa.conf <<'UNIT'
+          [Unit]
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          ExecStartPre=/usr/local/sbin/rpa-vpn-config
+          Restart=on-failure
+          RestartSec=120
+          UNIT
+          systemctl daemon-reload
+          systemctl enable openvpn-client@mda
+          systemctl start --no-block openvpn-client@mda || true
+
+Outputs:
+  InstanceId:
+    Value: !Ref Ec2Robo
+  SubnetId:
+    Value: !Ref SubnetRobo
+  GrupoSeguranca:
+    Value: !Ref GrupoSegurancaRobo
+  Bucket:
+    Value: !Ref BucketRpa
+  PastaNoBucket:
+    Value: !Sub "s3://${BucketRpa}/${PastaRobo}/"
+  Role:
+    Value: !GetAtt RoleEc2Robo.Arn
+  GrupoDeLogs:
+    Value: !Ref LogsRobo
