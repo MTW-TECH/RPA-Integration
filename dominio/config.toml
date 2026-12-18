@@ -38,3 +38,8 @@ login_s = 180
 exportacao_s = 1800
 tela_parada_s = 120                   # exportando sem nenhuma mudança na tela: para
 transferencia_s = 5400                 # ~1 s por arquivo pela área de trabalho remota (medido em 11/12)
+
+[nuvem]
+# Só na EC2 (python nuvem.py baixar / guardar): o bucket da AWS e a pasta deste robô nele.
+bucket = "rpa-levdata-dev"
+pasta = "rpa-dominio"

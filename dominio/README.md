@@ -9,7 +9,7 @@ Todos os comandos abaixo rodam dentro desta pasta (`cd dominio`).
 
 ## Instalar
 
-    sudo apt install freerdp-x11 xvfb xdotool
+    sudo apt install freerdp3-x11 xvfb xdotool   # Ubuntu 26.04 (Python 3.14), onde o robô foi testado
     python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 As senhas ficam no cofre do sistema (keyring), nos nomes de `cofre` do `config.toml`.
@@ -22,6 +22,17 @@ Nunca vão para o código.
 
 Notas, fotos e logs têm dados do cliente: ficam em `[dados] pasta` do `config.toml`, fora desta
 pasta e fora do Git (`fotos/` e `logs/` estão no `.gitignore`).
+
+## Na AWS (EC2)
+
+Na EC2 não há cofre do sistema: as senhas vêm do Secrets Manager (`cofre_aws.py`), nos segredos
+`rpa/<cofre>` (formato em `infra/README.md`). O bucket guarda entre as rodadas o histórico (o que já
+foi trazido e enviado), as imagens das empresas aprovadas e as fotos de cada rodada (`nuvem.py`).
+
+    export PYTHON_KEYRING_BACKEND=cofre_aws.CofreAws AWS_REGION=us-east-1
+    .venv/bin/python nuvem.py baixar
+    .venv/bin/python robo.py rodar --empresas ... --execucao-id <id> --sozinho --enviar
+    .venv/bin/python nuvem.py guardar --execucao-id <id>     # também quando o robô para
 
 ## Testes
 
