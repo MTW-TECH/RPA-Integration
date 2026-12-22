@@ -94,6 +94,10 @@ TENTATIVAS_PONTE = 2                      # 1 conexão + 1 reconexão
 CENTRO_RADIO = (7, 7)                     # do canto da imagem radio_marcado até o centro do círculo
 
 
+class FotoNova(Parada):
+    """Empresa nova: a foto do nome dela no Domínio espera alguém aprovar (aprovar-empresa)."""
+
+
 def carregar_config(arquivo: Path = PASTA / "config.toml") -> dict:
     cfg = tomllib.loads(arquivo.read_text(encoding="utf-8"))
     cfg["dados"]["pasta"] = Path(cfg["dados"]["pasta"]).expanduser()
@@ -246,6 +250,7 @@ class Robo:
         self.por_empresa: dict[str, dict] = {}
         self.empresa = self.cnpj = None
         self.resultados = {}
+        self.parada: Parada | None = None              # por que parou (rodar devolve 2)
         if self.lista_empresas:
             self.usar_empresa(self.lista_empresas[0])
             self.usar_empresa(None)
@@ -425,8 +430,8 @@ class Robo:
         self.s.tirar_mouse()
         arq = pasta / f"{self.empresa}-{tipo}.png"
         self.s.imagem().crop(caixa).save(arq)
-        raise Parada(f"referência nova da empresa ({arq}): conferir a imagem e aprovar com "
-                     f"'python robo.py aprovar-empresa {self.empresa}'")
+        raise FotoNova(f"referência nova da empresa ({arq}): conferir a imagem e aprovar com "
+                       f"'python robo.py aprovar-empresa {self.empresa}'")
 
     # ------------------------------------------------------------ passos
     def conectar(self):
@@ -1209,6 +1214,7 @@ class Robo:
                     self.s.desconectar()
                     self.s = None
         except Parada as e:
+            self.parada = e
             evid = None
             if self.s and self.s.viva():
                 evid = self.s.foto("parada")
@@ -1270,7 +1276,7 @@ def data(texto: str) -> date:
     return date.fromisoformat(texto)
 
 
-def main(argv=None) -> int:
+def criar_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="comando", required=True)
     r = sub.add_parser("rodar")
@@ -1300,14 +1306,11 @@ def main(argv=None) -> int:
     p.add_argument("--anexar", action="store_true")
     a = sub.add_parser("aprovar-empresa")
     a.add_argument("codigo")
-    args = ap.parse_args(argv)
-    cfg = carregar_config()
+    return ap
 
-    if args.comando == "aprovar-empresa":
-        return aprovar_empresa(cfg, args.codigo)
-    if args.comando == "preparar-servidor":
-        return preparar_servidor(cfg, args)
 
+def conferir_rodar(ap: argparse.ArgumentParser, args, cfg: dict):
+    """Confere e completa os argumentos do "rodar" (também usado pela fila.py). Erro: ap.error."""
     if args.empresas is not None:
         if args.cnpj is not None:
             ap.error("com --empresas, o CNPJ vai junto de cada código (CÓDIGO:CNPJ)")
@@ -1343,6 +1346,19 @@ def main(argv=None) -> int:
         ap.error("--enviar precisa da seção [api] no config.toml")
     if args.limite_envio is not None and args.limite_envio < 1:
         ap.error("--limite-envio deve ser 1 ou mais")
+
+
+def main(argv=None) -> int:
+    ap = criar_parser()
+    args = ap.parse_args(argv)
+    cfg = carregar_config()
+
+    if args.comando == "aprovar-empresa":
+        return aprovar_empresa(cfg, args.codigo)
+    if args.comando == "preparar-servidor":
+        return preparar_servidor(cfg, args)
+
+    conferir_rodar(ap, args, cfg)
     return Robo(cfg, args).rodar()
 
 

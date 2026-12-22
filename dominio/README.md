@@ -23,6 +23,23 @@ Nunca vão para o código.
 Notas, fotos e logs têm dados do cliente: ficam em `[dados] pasta` do `config.toml`, fora desta
 pasta e fora do Git (`fotos/` e `logs/` estão no `.gitignore`).
 
+## Pedidos da tela "Robô do Domínio" (fila)
+
+Na Gestão de Cadastros, Master e Super Admin pedem a exportação de uma empresa. O `fila.py` lê
+esses pedidos pela API ([api] do `config.toml`, login do robô), roda o robô em cada um e avisa a
+tela: "rodando", depois "concluido" (com quantas notas) ou "erro" / "aguardando_foto".
+
+    .venv/bin/python fila.py --simular     # só mostra a fila e o que faria
+    .venv/bin/python fila.py               # uma passada (rodar de tempos em tempos)
+    .venv/bin/python fila.py --destravar   # depois de conferir o motivo da trava
+
+- Envia ao Lev Notas só as notas do período pedido (não a fila antiga da empresa).
+- Período que passa de um mês roda um mês de cada vez.
+- Se algo sai do normal (robô parou, empresa nova, envio parado, execução que morreu no meio), a
+  fila **trava**: o pedido mostra o motivo e as próximas passadas não conectam no servidor até
+  alguém conferir e destravar. Empresa nova: aprovar a foto (`robo.py aprovar-empresa <código>`)
+  e destravar; o robô tenta o pedido de novo (podem ser duas fotos: lista e cabeçalho).
+
 ## Na AWS (EC2)
 
 Na EC2 não há cofre do sistema: as senhas vêm do Secrets Manager (`cofre_aws.py`), nos segredos

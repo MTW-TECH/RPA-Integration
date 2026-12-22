@@ -305,10 +305,14 @@ class Api:
         self.abrir = abrir or urllib.request.urlopen
 
     def _post(self, rota: str, corpo: dict) -> tuple[int, str]:
-        dados = json.dumps(corpo).encode()
+        return self.chamar("POST", rota, corpo)
+
+    def chamar(self, metodo: str, rota: str, corpo: dict | None = None) -> tuple[int, str]:
+        """(HTTP, texto) da rota; 0 = sem resposta. Também usado pela fila.py (GET e PUT)."""
+        dados = None if corpo is None else json.dumps(corpo).encode()
         for tentativa in (1, 2):                       # 401: token vencido -> novo login, uma vez
             req = urllib.request.Request(
-                self.base_url + rota, data=dados, method="POST",
+                self.base_url + rota, data=dados, method=metodo,
                 headers={"Content-Type": "application/json",
                          "Authorization": f"Bearer {self.cognito.token()}"})
             try:
